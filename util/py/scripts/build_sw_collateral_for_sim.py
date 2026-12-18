@@ -559,6 +559,24 @@ def _built_labels(build_events: Path) -> set[str]:
 def _prebuild(manifest: Path, cache_dir: Path) -> None:
     """Build the software of many tests at once, into the cache they copy from.
 
+    Every image set of the manifest gets a cache entry holding its files, which
+    the tests that need it copy instead of building. The files are copied from
+    Bazel's output directory, which outlives every build. Bazel writes the
+    files of a label to paths set by the label and the build options, so every
+    build of a label writes to the same paths. When a source file stops
+    compiling, the files that an earlier build made from it stay at those
+    paths.
+
+    An entry is therefore filled only with what Bazel reports as built. All the
+    labels of a configuration are built in one Bazel invocation that carries on
+    past a failure, so that one image that does not compile does not keep the
+    others from being built, and that writes the events of the build to a file
+    in the cache directory. Bazel marks a label as successful there only when
+    the files of the label are up to date with the current sources. After a
+    build that failed, an image set gets an entry only if each of its labels is
+    marked that way. The file that marks an entry as usable is written last,
+    after every file of the image set has been copied.
+
     An image set that could not be built or deployed gets no cache entry. The
     tests that need it build it themselves, as without a prebuild, and fail
     with the reason.

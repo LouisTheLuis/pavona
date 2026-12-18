@@ -161,6 +161,7 @@ Inside it, a simulation flow lays out:
 | `{index}.{test}/{timestamp}/` | Earlier runs of the same test, kept as a backup.                    |
 | `reports/latest/report.html`  | The full report for this invocation.                                |
 | `reports/latest/report.json`  | The same results as machine-readable data, one entry per seed.      |
+| `sw_cache/{timestamp}/`       | The [test software](#test-software) of one invocation. `sw_prebuild.log` is the log of its build. |
 | `dispatched/`, `passed/`, `failed/`, `killed/` | Symbolic links to job directories by outcome.      |
 
 The `dispatched`, `passed`, `failed` and `killed` directories are the fastest way to reach a failing run: the link is created as soon as the job retires, so it is there while the rest of the regression is still going.
@@ -202,6 +203,32 @@ To process the results with a script, read `report.json`, which holds two views 
 Alongside these, the top level names the block, variant, tool, timestamp, git revision and branch, and the build seed when one was used.
 
 For simulations, `--map-full-testplan` annotates the complete testplan with the results, rather than only the testpoints touched by this run.
+
+## Test software
+
+A test that runs software on the DUT names it in `sw_images`, and DVSim has Bazel build it.
+The work is split in two, so that Bazel builds once for the whole invocation and every seed only copies files:
+
+1. The software prebuild job, `sw_prebuild`, runs in the build stage, alongside the builds of the simulation executables.
+   It builds the software of every selected test in one Bazel invocation, and copies the images of each test into an entry of `sw_cache/{timestamp}/`.
+2. The `sw_build` step of each run copies the images of its test from that entry into the run directory, before the simulation starts.
+
+The prebuild runs on every invocation, with `--run-only` too, since `--run-only` skips only the builds of the simulation executables.
+After a change to software alone, a `--run-only` invocation therefore simulates the new software without recompiling the testbench.
+Bazel compiles only what has changed since its last build, going by the contents of the source files, so nothing needs to be cleaned for a change to be picked up.
+
+### Software that does not build
+
+A test does not simulate images left over from an earlier build.
+When a build fails, Bazel leaves in its output directory the images that the last successful build put there, at the same paths.
+The prebuild therefore copies the images of a test only when Bazel reports each of them as built from the current sources, and otherwise gives the test no entry in `sw_cache/{timestamp}/`.
+
+A test with no entry builds its software itself, in its `sw_build` step.
+If that fails as well, the test fails before its simulation starts, with the compiler error in its `run.log`.
+The prebuild job itself still passes, and the tests whose software did build run as usual.
+`sw_prebuild.log` names the images that were not built.
+
+A cfg that sets `sw_prebuild_cmd` to `[]` has no prebuild job, and each run then builds its own software.
 
 ## Seeds and reseeding
 
